@@ -357,6 +357,63 @@ async function deletePhoto(env, photoId) {
   return json({ ok: true });
 }
 
+// ---------- gallery page with link preview tags ----------
+
+const escAttr = (s) =>
+  String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+// Serves gallery.html, and adds title, description and cover picture tags
+// so WhatsApp and other apps show a nice preview when the link is shared.
+async function galleryPage(env, url, slug) {
+  const page = await env.ASSETS.fetch(new Request(url.origin + '/gallery'));
+  const g = await env.DB.prepare(
+    'SELECT id, title, message, cover_photo_id FROM galleries WHERE slug = ?'
+  )
+    .bind(slug)
+    .first();
+
+  if (!g) {
+    const r = new Response(page.body, page);
+    r.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    return r;
+  }
+
+  const cover = await env.DB.prepare(
+    `SELECT file_key, thumb_key FROM photos
+     WHERE gallery_id = ? AND (thumb_key IS NOT NULL OR type = 'image')
+     ORDER BY (id = ?) DESC, sort_order, id LIMIT 1`
+  )
+    .bind(g.id, g.cover_photo_id || 0)
+    .first();
+
+  // The small thumbnail is used on purpose: WhatsApp skips big preview pictures
+  const imgKey = cover ? cover.thumb_key || cover.file_key : null;
+  const desc = (g.message || 'Tap to see the photos and videos.').replace(/\s+/g, ' ').slice(0, 160);
+
+  const tags = [
+    ['og:type', 'website'],
+    ['og:title', g.title],
+    ['og:description', desc],
+    ['og:url', url.origin + '/g/' + slug],
+  ];
+  if (imgKey) tags.push(['og:image', url.origin + '/media/' + imgKey]);
+  let meta = tags.map(([k, v]) => `<meta property="${k}" content="${escAttr(v)}">`).join('');
+  meta += `<meta name="twitter:card" content="${imgKey ? 'summary_large_image' : 'summary'}">`;
+
+  const out = new HTMLRewriter()
+    .on('title', { element(el) { el.setInnerContent(g.title); } })
+    .on('head', { element(el) { el.append(meta, { html: true }); } })
+    .transform(page);
+
+  const res = new Response(out.body, out);
+  res.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  return res;
+}
+
 // ---------- router ----------
 
 async function api(request, env, url, path, method) {
@@ -412,12 +469,8 @@ async function route(request, env) {
   if (path === '/admin' || path === '/admin/') {
     return env.ASSETS.fetch(new Request(url.origin + '/admin'));
   }
-  if (/^\/g\/[a-z0-9]+\/?$/.test(path)) {
-    const res = await env.ASSETS.fetch(new Request(url.origin + '/gallery'));
-    const out = new Response(res.body, res);
-    out.headers.set('X-Robots-Tag', 'noindex, nofollow');
-    return out;
-  }
+  const gm = path.match(/^\/g\/([a-z0-9]+)\/?$/);
+  if (gm) return galleryPage(env, url, gm[1]);
   if (path === '/') return new Response('Gallery', { status: 200 });
 
   // Static files (css, js, images in the public folder)
