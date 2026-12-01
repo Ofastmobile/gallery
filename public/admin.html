@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Gallery admin</title>
+<style>
+  :root {
+    --bg: #f6f5f2;
+    --card: #ffffff;
+    --text: #1d1d1b;
+    --muted: #6b6a66;
+    --line: #dedcd6;
+    --accent: #1f5f4a;
+    --danger: #b3261e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 20px 16px 60px; }
+  header.top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 18px; margin: 0 0 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  label { display: block; font-size: 14px; color: var(--muted); margin: 10px 0 4px; }
+  input[type=text], input[type=password], input[type=date], textarea {
+    width: 100%; padding: 10px 12px; font: inherit; border: 1px solid var(--line); border-radius: 8px; background: #fff;
+  }
+  textarea { min-height: 70px; resize: vertical; }
+  button, .btn {
+    font: inherit; font-size: 14px; padding: 9px 14px; border-radius: 8px; border: 1px solid var(--line);
+    background: #fff; color: var(--text); cursor: pointer; text-decoration: none; display: inline-block;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--danger); border-color: #e7c2bf; }
+  button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 3px solid #7fb8a4; outline-offset: 2px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .grow { flex: 1; min-width: 0; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .error { color: var(--danger); font-size: 14px; margin-top: 8px; min-height: 18px; }
+  .hidden { display: none !important; }
+
+  .glist { display: grid; gap: 12px; }
+  .gitem { display: flex; gap: 12px; align-items: center; }
+  .gcover { width: 64px; height: 64px; border-radius: 8px; background: #e9e7e1; object-fit: cover; flex: none; }
+  .gtitle { font-weight: 600; }
+
+  .linkbox { display: flex; gap: 8px; }
+  .linkbox input { flex: 1; }
+
+  .progress { margin-top: 10px; display: grid; gap: 6px; }
+  .pitem { font-size: 13px; display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; }
+  .pbar { grid-column: 1 / -1; height: 4px; background: #e9e7e1; border-radius: 2px; overflow: hidden; }
+  .pbar > i { display: block; height: 100%; width: 0; background: var(--accent); }
+  .pitem.fail .pstate { color: var(--danger); }
+
+  .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+  .photo { position: relative; background: #e9e7e1; border-radius: 8px; overflow: hidden; }
+  .photo img, .photo .noimg { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+  .photo .noimg { display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+  .tag { position: absolute; top: 6px; left: 6px; background: rgba(0,0,0,.65); color: #fff; font-size: 12px; padding: 2px 7px; border-radius: 10px; }
+  .tag.cover { background: var(--accent); left: auto; right: 6px; }
+  .pactions { display: flex; gap: 4px; padding: 6px; background: #fff; }
+  .pactions button { flex: 1; padding: 6px 4px; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- Login -->
+  <section id="viewLogin" class="hidden">
+    <div class="card" style="max-width:380px;margin:60px auto">
+      <h2>Gallery admin</h2>
+      <label for="pw">Password</label>
+      <input id="pw" type="password" autocomplete="current-password">
+      <div class="row" style="margin-top:12px">
+        <button id="loginBtn" class="primary">Log in</button>
+      </div>
+      <div id="loginErr" class="error"></div>
+    </div>
+  </section>
+
+  <!-- Gallery list -->
+  <section id="viewList" class="hidden">
+    <header class="top">
+      <h1>Your galleries</h1>
+      <button id="logoutBtn">Log out</button>
+    </header>
+
+    <div class="card">
+      <h2>New gallery</h2>
+      <label for="newTitle">Title</label>
+      <input id="newTitle" type="text" maxlength="120" placeholder="Tola and Femi Wedding">
+      <label for="newDate">Date</label>
+      <input id="newDate" type="date">
+      <label for="newMsg">Message for viewers (optional)</label>
+      <textarea id="newMsg" maxlength="1000"></textarea>
+      <div class="row" style="margin-top:12px">
+        <button id="createBtn" class="primary">Create gallery</button>
+      </div>
+      <div id="createErr" class="error"></div>
+    </div>
+
+    <div id="glist" class="glist"></div>
+  </section>
+
+  <!-- One gallery -->
+  <section id="viewDetail" class="hidden">
+    <header class="top">
+      <button id="backBtn">Back to galleries</button>
+    </header>
+
+    <div class="card">
+      <h2>Share link</h2>
+      <div class="linkbox">
+        <input id="shareLink" type="text" readonly>
+        <button id="copyBtn">Copy</button>
+        <a id="openLink" class="btn" target="_blank" rel="noopener">Open</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Details</h2>
+      <label for="dTitle">Title</label>
+      <input id="dTitle" type="text" maxlength="120">
+      <label for="dDate">Date</label>
+      <input id="dDate" type="date">
+      <label for="dMsg">Message for viewers</label>
+      <textarea id="dMsg" maxlength="1000"></textarea>
+      <div class="row" style="margin-top:12px">
+        <button id="saveBtn" class="primary">Save details</button>
+        <span id="saveMsg" class="muted"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Add photos and videos</h2>
+      <p class="muted" style="margin-top:0">
+        Photos are resized to 2500 pixels on the long side before upload. Each video must be under 100 MB.
+      </p>
+      <input id="files" type="file" accept="image/*,video/*" multiple>
+      <div id="progress" class="progress"></div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:12px">
+        <h2 style="margin:0">Photos and videos <span id="count" class="muted"></span></h2>
+      </div>
+      <div id="photos" class="photos"></div>
+      <p id="emptyMsg" class="muted hidden">Nothing here yet. Add files above.</p>
+    </div>
+
+    <div class="card">
+      <h2>Delete gallery</h2>
+      <p class="muted" style="margin-top:0">This removes the gallery and every file in it. You cannot undo it.</p>
+      <button id="delGalleryBtn" class="danger">Delete this gallery</button>
+    </div>
+  </section>
+
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const MAX_VIDEO = 100 * 1024 * 1024;
+let current = null; // { gallery, photos }
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function show(view) {
+  for (const id of ['viewLogin', 'viewList', 'viewDetail']) $('#' + id).classList.toggle('hidden', id !== view);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { credentials: 'same-origin', ...opts });
+  if (res.status === 401 && path !== '/api/login') {
+    show('viewLogin');
+    throw new Error('Please log in');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
+const jsonOpts = (method, body) => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+// ---------- login ----------
+
+async function doLogin() {
+  $('#loginErr').textContent = '';
+  $('#loginBtn').disabled = true;
+  try {
+    await api('/api/login', jsonOpts('POST', { password: $('#pw').value }));
+    $('#pw').value = '';
+    await loadList();
+  } catch (e) {
+    $('#loginErr').textContent = e.message;
+  }
+  $('#loginBtn').disabled = false;
+}
+$('#loginBtn').onclick = doLogin;
+$('#pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+$('#logoutBtn').onclick = async () => {
+  await fetch('/api/logout', { method: 'POST' });
+  show('viewLogin');
+};
+
+// ---------- list ----------
+
+async function loadList() {
+  const { galleries } = await api('/api/admin/galleries');
+  show('viewList');
+  const box = $('#glist');
+  if (!galleries.length) {
+    box.innerHTML = '<p class="muted">No galleries yet. Create your first one above.</p>';
+    return;
+  }
+  box.innerHTML = galleries.map((g) => `
+    <div class="card gitem">
+      ${g.cover_key ? `<img class="gcover" src="/media/${esc(g.cover_key)}" alt="">` : '<div class="gcover"></div>'}
+      <div class="grow">
+        <div class="gtitle">${esc(g.title)}</div>
+        <div class="muted">${g.photo_count} files${g.event_date ? ' · ' + esc(g.event_date) : ''}</div>
+      </div>
+      <button data-open="${g.id}" class="primary">Open</button>
+    </div>`).join('');
+  box.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => openGallery(b.dataset.open)));
+}
+
+$('#createBtn').onclick = async () => {
+  $('#createErr').textContent = '';
+  try {
+    const r = await api('/api/admin/galleries', jsonOpts('POST', {
+      title: $('#newTitle').value,
+      event_date: $('#newDate').value,
+      message: $('#newMsg').value,
+    }));
+    $('#newTitle').value = ''; $('#newDate').value = ''; $('#newMsg').value = '';
+    await openGallery(r.id);
+  } catch (e) {
+    $('#createErr').textContent = e.message;
+  }
+};
+
+// ---------- one gallery ----------
+
+async function openGallery(id) {
+  current = await api('/api/admin/galleries/' + id);
+  renderGallery();
+  show('viewDetail');
+  window.scrollTo(0, 0);
+}
+
+async function reloadGallery() {
+  current = await api('/api/admin/galleries/' + current.gallery.id);
+  renderGallery();
+}
+
+function renderGallery() {
+  const { gallery: g, photos } = current;
+  const link = location.origin + '/g/' + g.slug;
+  $('#shareLink').value = link;
+  $('#openLink').href = link;
+  $('#dTitle').value = g.title || '';
+  $('#dDate').value = g.event_date || '';
+  $('#dMsg').value = g.message || '';
+  $('#count').textContent = photos.length ? '(' + photos.length + ')' : '';
+  $('#emptyMsg').classList.toggle('hidden', photos.length > 0);
+  $('#photos').innerHTML = photos.map((p) => `
+    <div class="photo">
+      ${p.thumb ? `<img src="${esc(p.thumb)}" loading="lazy" alt="">` : '<div class="noimg">Video</div>'}
+      ${p.type === 'video' ? '<span class="tag">Video</span>' : ''}
+      ${g.cover_photo_id === p.id ? '<span class="tag cover">Cover</span>' : ''}
+      <div class="pactions">
+        <button data-cover="${p.id}">Set cover</button>
+        <button data-del="${p.id}" class="danger">Delete</button>
+      </div>
+    </div>`).join('');
+  $('#photos').querySelectorAll('[data-cover]').forEach((b) => (b.onclick = async () => {
+    await api('/api/admin/galleries/' + g.id, jsonOpts('PUT', { cover_photo_id: Number(b.dataset.cover) }));
+    reloadGallery();
+  }));
+  $('#photos').querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
+    if (!confirm('Delete this file?')) return;
+    await api('/api/admin/photos/' + b.dataset.del, { method: 'DELETE' });
+    reloadGallery();
+  }));
+}
+
+$('#backBtn').onclick = loadList;
+$('#copyBtn').onclick = async () => {
+  try { await navigator.clipboard.writeText($('#shareLink').value); $('#copyBtn').textContent = 'Copied'; }
+  catch { $('#shareLink').select(); }
+  setTimeout(() => ($('#copyBtn').textContent = 'Copy'), 1500);
+};
+$('#saveBtn').onclick = async () => {
+  $('#saveMsg').textContent = '';
+  try {
+    await api('/api/admin/galleries/' + current.gallery.id, jsonOpts('PUT', {
+      title: $('#dTitle').value, event_date: $('#dDate').value, message: $('#dMsg').value,
+    }));
+    $('#saveMsg').textContent = 'Saved';
+  } catch (e) {
+    $('#saveMsg').textContent = e.message;
+  }
+};
+$('#delGalleryBtn').onclick = async () => {
+  if (!confirm('Delete this whole gallery and all its files?')) return;
+  await api('/api/admin/galleries/' + current.gallery.id, { method: 'DELETE' });
+  loadList();
+};
+
+// ---------- uploading ----------
+
+function makeJpeg(source, w, h, maxSide, quality) {
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  const cw = Math.max(1, Math.round(w * scale));
+  const ch = Math.max(1, Math.round(h * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = cw; canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, cw, ch);
+  ctx.drawImage(source, 0, 0, cw, ch);
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve({ blob: b, w: cw, h: ch }) : reject(new Error('Could not encode image'))), 'image/jpeg', quality));
+}
+
+async function processImage(file) {
+  let bitmap;
+  try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch { bitmap = await createImageBitmap(file); }
+  const main = await makeJpeg(bitmap, bitmap.width, bitmap.height, 2500, 0.85);
+  const thumb = await makeJpeg(bitmap, bitmap.width, bitmap.height, 600, 0.8);
+  bitmap.close && bitmap.close();
+  return { main, thumb };
+}
+
+function videoInfo(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.preload = 'metadata'; v.src = url;
+    let finished = false;
+    const done = (r) => { if (finished) return; finished = true; clearTimeout(timer); URL.revokeObjectURL(url); resolve(r); };
+    const timer = setTimeout(() => done({ thumb: null, w: 0, h: 0 }), 15000);
+    v.onerror = () => done({ thumb: null, w: 0, h: 0 });
+    v.onloadedmetadata = () => { v.currentTime = Math.min(1, (v.duration || 2) / 2); };
+    v.onseeked = async () => {
+      try {
+        const t = await makeJpeg(v, v.videoWidth, v.videoHeight, 600, 0.8);
+        done({ thumb: t.blob, w: v.videoWidth, h: v.videoHeight });
+      } catch { done({ thumb: null, w: v.videoWidth, h: v.videoHeight }); }
+    };
+  });
+}
+
+function send(method, url, body, contentType, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open(method, url);
+    x.setRequestHeader('Content-Type', contentType);
+    if (onProgress) x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    x.onload = () => {
+      let d = {};
+      try { d = JSON.parse(x.responseText); } catch {}
+      if (x.status >= 200 && x.status < 300) resolve(d);
+      else reject(new Error(d.error || 'Upload failed (' + x.status + ')'));
+    };
+    x.onerror = () => reject(new Error('Network error'));
+    x.send(body);
+  });
+}
+
+async function uploadOne(file, order, row) {
+  const galleryId = current.gallery.id;
+  const bar = row.querySelector('.pbar > i');
+  const state = row.querySelector('.pstate');
+  const isVideo = file.type.startsWith('video/');
+  const isImage = file.type.startsWith('image/');
+  if (!isVideo && !isImage) throw new Error('Not a photo or video');
+
+  let body, contentType, w = 0, h = 0, thumbBlob = null;
+
+  if (isVideo) {
+    if (file.size > MAX_VIDEO) throw new Error('Over 100 MB, compress it first');
+    state.textContent = 'Reading video';
+    const info = await videoInfo(file);
+    body = file; contentType = file.type || 'video/mp4'; w = info.w; h = info.h; thumbBlob = info.thumb;
+  } else {
+    state.textContent = 'Resizing';
+    let out;
+    try { out = await processImage(file); }
+    catch { throw new Error('Cannot read this format, export it as JPG'); }
+    body = out.main.blob; contentType = 'image/jpeg'; w = out.main.w; h = out.main.h; thumbBlob = out.thumb.blob;
+  }
+
+  state.textContent = 'Uploading';
+  const qs = new URLSearchParams({ type: isVideo ? 'video' : 'image', name: file.name, w, h, o: order });
+  const r = await send('POST', `/api/admin/galleries/${galleryId}/photos?${qs}`, body, contentType,
+    (p) => (bar.style.width = Math.round(p * 100) + '%'));
+  if (thumbBlob) {
+    try { await send('PUT', `/api/admin/photos/${r.id}/thumb`, thumbBlob, 'image/jpeg'); } catch {}
+  }
+  bar.style.width = '100%';
+  state.textContent = 'Done';
+}
+
+$('#files').onchange = async (e) => {
+  const files = [...e.target.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  e.target.value = '';
+  if (!files.length) return;
+
+  const base = current.photos.reduce((m, p) => Math.max(m, p.order || 0), 0) + 1;
+  const box = $('#progress');
+  box.innerHTML = '';
+  const rows = files.map((f) => {
+    const row = document.createElement('div');
+    row.className = 'pitem';
+    row.innerHTML = `<span>${esc(f.name)}</span><span class="pstate muted">Waiting</span><div class="pbar"><i></i></div>`;
+    box.appendChild(row);
+    return row;
+  });
+
+  let next = 0, failed = 0;
+  async function worker() {
+    while (next < files.length) {
+      const i = next++;
+      try { await uploadOne(files[i], base + i, rows[i]); }
+      catch (err) {
+        failed++;
+        rows[i].classList.add('fail');
+        rows[i].querySelector('.pstate').textContent = err.message;
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  await reloadGallery();
+  if (!failed) setTimeout(() => (box.innerHTML = ''), 2500);
+};
+
+// ---------- start ----------
+
+(async function init() {
+  try { await loadList(); } catch { show('viewLogin'); }
+})();
+</script>
+</body>
+</html>
