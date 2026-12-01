@@ -153,6 +153,11 @@
         <span class="muted">or tap to choose files. You can drop whole folders too.</span>
       </div>
       <input id="files" type="file" accept="image/*,video/*" multiple hidden>
+      <div class="row" style="margin-top:10px">
+        <button id="folderBtn">Choose a folder</button>
+        <span class="muted">Useful for selecting a large batch; up to 200 files per batch.</span>
+      </div>
+      <input id="folderFiles" type="file" webkitdirectory directory multiple hidden>
       <div id="progress" class="progress"></div>
     </div>
 
@@ -476,7 +481,13 @@ $('#files').onchange = (e) => {
   e.target.value = '';
   startUpload(list);
 };
+$('#folderFiles').onchange = (e) => {
+  const list = [...e.target.files];
+  e.target.value = '';
+  startUpload(list);
+};
 $('#drop').onclick = () => $('#files').click();
+$('#folderBtn').onclick = () => $('#folderFiles').click();
 $('#drop').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#files').click(); }
 });
@@ -505,7 +516,7 @@ async function filesFromDrop(dt) {
       } while (batch.length);
     }
   }
-  for (const en of entries) { try { await walk(en); } catch {} }
+  for (const en of entries) await walk(en);
   return out.length ? out : plain;
 }
 
@@ -530,8 +541,12 @@ window.addEventListener('drop', async (e) => {
   dragDepth = 0;
   $('#drop').classList.remove('over');
   if (!detailVisible()) return;
-  const files = await filesFromDrop(e.dataTransfer);
-  startUpload(files);
+  try {
+    const files = await filesFromDrop(e.dataTransfer);
+    startUpload(files);
+  } catch (err) {
+    $('#progress').innerHTML = `<div class="error">Could not read all dropped files: ${esc(err.message || 'Unknown error')}</div>`;
+  }
 });
 
 // ---------- start ----------
