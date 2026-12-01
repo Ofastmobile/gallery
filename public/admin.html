@@ -61,6 +61,9 @@
   .pbar > i { display: block; height: 100%; width: 0; background: var(--accent); }
   .pitem.fail .pstate { color: var(--danger); }
 
+  .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 28px 16px; text-align: center; cursor: pointer; display: grid; gap: 4px; background: #fbfbf9; }
+  .drop strong { font-size: 16px; }
+  .drop.over { border-color: var(--accent); background: #eef4f0; }
   .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
   .photo { position: relative; background: #e9e7e1; border-radius: 8px; overflow: hidden; }
   .photo img, .photo .noimg { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
@@ -145,7 +148,11 @@
       <p class="muted" style="margin-top:0">
         Photos are resized to 2500 pixels on the long side before upload. Each video must be under 100 MB.
       </p>
-      <input id="files" type="file" accept="image/*,video/*" multiple>
+      <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose files or drop them here">
+        <strong>Drop photos and videos here</strong>
+        <span class="muted">or tap to choose files. You can drop whole folders too.</span>
+      </div>
+      <input id="files" type="file" accept="image/*,video/*" multiple hidden>
       <div id="progress" class="progress"></div>
     </div>
 
@@ -416,38 +423,111 @@ async function uploadOne(file, order, row) {
   state.textContent = 'Done';
 }
 
-$('#files').onchange = async (e) => {
-  const files = [...e.target.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  e.target.value = '';
-  if (!files.length) return;
+let uploading = false;
 
-  const base = current.photos.reduce((m, p) => Math.max(m, p.order || 0), 0) + 1;
+async function startUpload(list) {
   const box = $('#progress');
-  box.innerHTML = '';
-  const rows = files.map((f) => {
-    const row = document.createElement('div');
-    row.className = 'pitem';
-    row.innerHTML = `<span>${esc(f.name)}</span><span class="pstate muted">Waiting</span><div class="pbar"><i></i></div>`;
-    box.appendChild(row);
-    return row;
-  });
+  if (uploading) { box.insertAdjacentHTML('afterbegin', '<div class="muted">Wait for the current upload to finish.</div>'); return; }
+  const files = [...list]
+    .filter((f) => f.type.startsWith('image/') || f.type.startsWith('video/'))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  if (!files.length) { box.innerHTML = '<div class="muted">No photos or videos found in what you dropped.</div>'; return; }
 
-  let next = 0, failed = 0;
-  async function worker() {
-    while (next < files.length) {
-      const i = next++;
-      try { await uploadOne(files[i], base + i, rows[i]); }
-      catch (err) {
-        failed++;
-        rows[i].classList.add('fail');
-        rows[i].querySelector('.pstate').textContent = err.message;
+  uploading = true;
+  try {
+    const base = current.photos.reduce((m, p) => Math.max(m, p.order || 0), 0) + 1;
+    box.innerHTML = '';
+    const rows = files.map((f) => {
+      const row = document.createElement('div');
+      row.className = 'pitem';
+      row.innerHTML = `<span>${esc(f.name)}</span><span class="pstate muted">Waiting</span><div class="pbar"><i></i></div>`;
+      box.appendChild(row);
+      return row;
+    });
+
+    let next = 0, failed = 0;
+    async function worker() {
+      while (next < files.length) {
+        const i = next++;
+        try { await uploadOne(files[i], base + i, rows[i]); }
+        catch (err) {
+          failed++;
+          rows[i].classList.add('fail');
+          rows[i].querySelector('.pstate').textContent = err.message;
+        }
       }
     }
+    await Promise.all([worker(), worker(), worker()]);
+    await reloadGallery();
+    if (!failed) setTimeout(() => (box.innerHTML = ''), 2500);
+  } finally {
+    uploading = false;
   }
-  await Promise.all([worker(), worker(), worker()]);
-  await reloadGallery();
-  if (!failed) setTimeout(() => (box.innerHTML = ''), 2500);
+}
+
+// Choose files by tapping the box
+$('#files').onchange = (e) => {
+  const list = [...e.target.files];
+  e.target.value = '';
+  startUpload(list);
 };
+$('#drop').onclick = () => $('#files').click();
+$('#drop').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#files').click(); }
+});
+
+// Drag and drop: files or whole folders, anywhere on the gallery page
+async function filesFromDrop(dt) {
+  const entries = [];
+  const plain = [...dt.files];
+  if (dt.items) {
+    for (const it of dt.items) {
+      const en = it.webkitGetAsEntry && it.webkitGetAsEntry();
+      if (en) entries.push(en);
+    }
+  }
+  if (!entries.length) return plain;
+  const out = [];
+  async function walk(en) {
+    if (en.isFile) {
+      out.push(await new Promise((res, rej) => en.file(res, rej)));
+    } else if (en.isDirectory) {
+      const reader = en.createReader();
+      let batch;
+      do {
+        batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+        for (const child of batch) await walk(child);
+      } while (batch.length);
+    }
+  }
+  for (const en of entries) { try { await walk(en); } catch {} }
+  return out.length ? out : plain;
+}
+
+let dragDepth = 0;
+const detailVisible = () => !$('#viewDetail').classList.contains('hidden');
+const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+window.addEventListener('dragenter', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth++;
+  if (detailVisible()) $('#drop').classList.add('over');
+});
+window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+window.addEventListener('dragleave', (e) => {
+  if (!hasFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) $('#drop').classList.remove('over');
+});
+window.addEventListener('drop', async (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); // stops the browser from opening the file
+  dragDepth = 0;
+  $('#drop').classList.remove('over');
+  if (!detailVisible()) return;
+  const files = await filesFromDrop(e.dataTransfer);
+  startUpload(files);
+});
 
 // ---------- start ----------
 
