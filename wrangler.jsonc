@@ -1,0 +1,27 @@
+{
+  "name": "gallery",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+
+  // Serves admin.html, gallery.html, css and js from the public folder
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "gallery-media"
+    }
+  ],
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "gallery_db",
+      "database_id": "efec42c0-b6c0-4dda-aecd-54c0f79f4a84"
+    }
+  ]
+}
