@@ -146,7 +146,7 @@
     <div class="card">
       <h2>Add photos and videos</h2>
       <p class="muted" style="margin-top:0">
-        Photos are resized to 2500 pixels on the long side before upload. Each video must be under 100 MB.
+        Add up to 200 photos and videos at a time. Photos are resized to 2500 pixels on the long side before upload. Each video must be under 100 MB.
       </p>
       <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose files or drop them here">
         <strong>Drop photos and videos here</strong>
@@ -176,6 +176,7 @@
 <script>
 const $ = (s) => document.querySelector(s);
 const MAX_VIDEO = 100 * 1024 * 1024;
+const MAX_BATCH_FILES = 200;
 let current = null; // { gallery, photos }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -432,6 +433,10 @@ async function startUpload(list) {
     .filter((f) => f.type.startsWith('image/') || f.type.startsWith('video/'))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   if (!files.length) { box.innerHTML = '<div class="muted">No photos or videos found in what you dropped.</div>'; return; }
+  if (files.length > MAX_BATCH_FILES) {
+    box.innerHTML = `<div class="error">Select or drop no more than ${MAX_BATCH_FILES} photos and videos at a time. You selected ${files.length}.</div>`;
+    return;
+  }
 
   uploading = true;
   try {
