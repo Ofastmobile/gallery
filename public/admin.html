@@ -446,32 +446,29 @@ let heicChain = Promise.resolve(); // one conversion at a time, they use a lot o
 function loadHeicLib() {
   if (heicLib) return heicLib;
   heicLib = new Promise((resolve, reject) => {
-    if (window.heic2any) return resolve();
+    if (window.HeicTo) return resolve();
     const sc = document.createElement('script');
-    sc.src = '/heic2any.min.js';
-    sc.onload = () => resolve();
+    sc.src = '/heic-to.js';
+    sc.onload = () => (window.HeicTo ? resolve() : (heicLib = null, reject(new Error('Converter file is empty'))));
     sc.onerror = () => { heicLib = null; reject(new Error('Could not load the HEIC converter')); };
     document.head.appendChild(sc);
   });
   return heicLib;
 }
-function heicToJpeg(file) {
+function heicToBitmap(file) {
   const job = heicChain.then(async () => {
     await loadHeicLib();
-    const out = await window.heic2any({ blob: file, toType: 'image/jpeg', quality: 0.9 });
-    return Array.isArray(out) ? out[0] : out;
+    return await window.HeicTo({ blob: file, type: 'bitmap' });
   });
   heicChain = job.catch(() => {});
   return job;
 }
+const shortMsg = (err) => String((err && (err.message || err.code)) || err || 'unknown').slice(0, 90);
 
 async function decodeBitmap(file) {
   try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch {}
   try { return await createImageBitmap(file); } catch {}
-  if (isHeic(file)) {
-    const jpg = await heicToJpeg(file);
-    return await createImageBitmap(jpg);
-  }
+  if (isHeic(file)) return await heicToBitmap(file);
   throw new Error('Cannot read this format');
 }
 
@@ -569,7 +566,7 @@ async function uploadOne(file, order, row) {
     state.textContent = isHeic(file) ? 'Converting HEIC' : 'Resizing';
     let out;
     try { out = await processImage(file); }
-    catch (err) { throw new Error(isHeic(file) ? 'Could not convert this HEIC photo' : 'Cannot read this format, export it as JPG'); }
+    catch (err) { throw new Error(isHeic(file) ? 'Could not convert this HEIC photo (' + shortMsg(err) + ')' : 'Cannot read this format, export it as JPG'); }
     body = out.main.blob; contentType = 'image/jpeg'; w = out.main.w; h = out.main.h; thumbBlob = out.thumb.blob;
   }
 
