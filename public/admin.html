@@ -173,6 +173,21 @@
     </div>
 
     <div class="card">
+      <h2>Import from Google Drive</h2>
+      <p class="muted" style="margin-top:0">
+        Paste the link of a Drive folder that is shared as "Anyone with the link". Photos and videos are pulled in for you, subfolders too.
+      </p>
+      <label for="driveLink">Folder link</label>
+      <input id="driveLink" type="text" placeholder="https://drive.google.com/drive/folders/...">
+      <div class="row" style="margin-top:12px">
+        <button id="driveFind" class="primary">Find photos</button>
+        <button id="driveGo" class="primary hidden">Import</button>
+      </div>
+      <div id="driveInfo" class="muted" style="margin-top:10px"></div>
+      <div id="driveErr" class="error"></div>
+    </div>
+
+    <div class="card">
       <div class="row" style="justify-content:space-between;margin-bottom:12px">
         <h2 style="margin:0">Photos and videos <span id="count" class="muted"></span></h2>
       </div>
@@ -629,7 +644,12 @@ async function startUpload(list) {
         row.innerHTML = `<span>${esc(f.name)}</span><span class="pstate muted">Waiting</span><div class="pbar"><i></i></div>`;
         box.appendChild(row);
         try {
-          await uploadOne(f, base + i, row);
+          let file = f;
+          if (f.fetchFile) {
+            row.querySelector('.pstate').textContent = 'Downloading from Drive';
+            file = await f.fetchFile((p) => (row.querySelector('.pbar > i').style.width = Math.round(p * 100) + '%'));
+          }
+          await uploadOne(file, base + i, row);
           done++;
           row.remove(); // keep the list short, only active and failed files stay
         } catch (err) {
@@ -642,7 +662,7 @@ async function startUpload(list) {
       }
     }
     // Two at a time is gentler on phones than three
-    await Promise.all(Array.from({ length: Math.min(2, files.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(files.some((f) => f.fetchFile) ? 3 : 2, files.length) }, worker));
 
     try { await reloadGallery(); } catch {}
     paint(true);
@@ -722,6 +742,123 @@ window.addEventListener('drop', async (e) => {
   const files = await filesFromDrop(e.dataTransfer);
   startUpload(files);
 });
+
+// ---------- Google Drive import ----------
+
+let driveItems = [];
+
+function driveFolderId(text) {
+  const t = text.trim();
+  const m = t.match(/\/folders\/([A-Za-z0-9_-]+)/) || t.match(/[?&]id=([A-Za-z0-9_-]+)/);
+  if (m) return m[1];
+  return /^[A-Za-z0-9_-]{10,}$/.test(t) ? t : null;
+}
+
+// Walks the folder and its subfolders, one page at a time
+async function driveFindAll(folderId, onProgress) {
+  const files = [];
+  const queue = [folderId];
+  const seen = new Set();
+  let folderCount = 0;
+  while (queue.length) {
+    const fid = queue.shift();
+    if (seen.has(fid)) continue;
+    seen.add(fid);
+    folderCount++;
+    let token = '';
+    do {
+      const qs = new URLSearchParams({ folder: fid });
+      if (token) qs.set('pageToken', token);
+      const r = await api('/api/admin/drive/list?' + qs);
+      files.push(...r.files);
+      queue.push(...r.folders);
+      token = r.next || '';
+      onProgress(files.length, folderCount);
+    } while (token);
+  }
+  return { files, folderCount };
+}
+
+async function driveDownload(item, onProgress) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch('/api/admin/drive/file?id=' + encodeURIComponent(item.driveId), { credentials: 'same-origin' });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        const err = new Error(d.error || 'Download failed (' + res.status + ')');
+        err.retry = res.status >= 500 || res.status === 429;
+        throw err;
+      }
+      const total = Number(res.headers.get('Content-Length')) || item.size || 0;
+      const reader = res.body.getReader();
+      const chunks = [];
+      let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        got += value.length;
+        if (total) onProgress(Math.min(1, got / total));
+      }
+      return new File(chunks, item.name, { type: item.type || '' });
+    } catch (err) {
+      if (err instanceof TypeError) err.retry = true; // network problem
+      if (!err.retry || attempt >= 3) throw err;
+      await sleep(1200 * attempt);
+    }
+  }
+}
+
+$('#driveFind').onclick = async () => {
+  const err = $('#driveErr'), info = $('#driveInfo'), go = $('#driveGo'), find = $('#driveFind');
+  err.textContent = ''; info.textContent = ''; go.classList.add('hidden'); driveItems = [];
+  const id = driveFolderId($('#driveLink').value);
+  if (!id) { err.textContent = 'Paste the folder link from Google Drive'; return; }
+  find.disabled = true;
+  info.textContent = 'Looking in the folder';
+  try {
+    const { files, folderCount } = await driveFindAll(id, (n, f) => {
+      info.textContent = `Looking in the folder: ${n} files found in ${f} folder${f > 1 ? 's' : ''}`;
+    });
+    const media = files.filter((f) => kindOf({ name: f.name, type: f.type || '' }));
+    const have = new Set(current.photos.map((p) => (p.name || '').toLowerCase()));
+    const already = media.filter((f) => have.has(f.name.toLowerCase())).length;
+    const tooBig = media.filter((f) => kindOf({ name: f.name, type: f.type || '' }) === 'video' && f.size > MAX_VIDEO && !have.has(f.name.toLowerCase())).length;
+    const todo = media.filter((f) => !have.has(f.name.toLowerCase()) && !(kindOf({ name: f.name, type: f.type || '' }) === 'video' && f.size > MAX_VIDEO));
+    const bytes = todo.reduce((t, f) => t + f.size, 0);
+    const sizeText = bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(bytes / 1e6)) + ' MB';
+
+    driveItems = todo.map((f) => {
+      const item = { name: f.name, type: f.type || '', size: f.size, driveId: f.id };
+      item.fetchFile = (onProgress) => driveDownload(item, onProgress);
+      return item;
+    });
+
+    let msg = `Found ${media.length} photos and videos in ${folderCount} folder${folderCount > 1 ? 's' : ''}.`;
+    if (already) msg += ` ${already} already in this gallery, skipped.`;
+    if (tooBig) msg += ` ${tooBig} video${tooBig > 1 ? 's' : ''} over 100 MB skipped.`;
+    const other = files.length - media.length;
+    if (other) msg += ` ${other} other file${other > 1 ? 's' : ''} ignored.`;
+    if (todo.length) {
+      msg += ` Ready to import ${todo.length} (about ${sizeText} to download).`;
+      go.textContent = 'Import ' + todo.length + ' file' + (todo.length > 1 ? 's' : '');
+      go.classList.remove('hidden');
+    } else {
+      msg += ' Nothing new to import.';
+    }
+    info.textContent = msg;
+  } catch (e) {
+    info.textContent = '';
+    err.textContent = e.message;
+  }
+  find.disabled = false;
+};
+
+$('#driveGo').onclick = () => {
+  if (!driveItems.length) return;
+  startUpload(driveItems);
+  setTimeout(() => $('#summary').scrollIntoView({ behavior: 'smooth', block: 'center' }), 250);
+};
 
 // ---------- start ----------
 

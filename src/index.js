@@ -386,6 +386,74 @@ async function deletePhotos(request, env) {
   return json({ ok: true, deleted: ids.length });
 }
 
+// ---------- Google Drive import ----------
+// The Worker talks to Google with the API key (a secret called GOOGLE_API_KEY),
+// so the key never reaches the browser. Folders must be shared as "Anyone with the link".
+
+const DRIVE = 'https://www.googleapis.com/drive/v3/files';
+const isDriveId = (s) => /^[A-Za-z0-9_-]{10,100}$/.test(s || '');
+
+function driveFail(status, data) {
+  const msg = String((data && data.error && data.error.message) || '').slice(0, 140);
+  let text;
+  if (status === 404) text = 'Not found. Check the link, and that the folder is shared as "Anyone with the link".';
+  else if (status === 403) text = 'Google refused the request. ' + msg;
+  else if (status === 400) text = 'Google did not accept the request. ' + msg;
+  else if (status === 429) text = 'Google says too many requests, trying again in a moment.';
+  else text = 'Google Drive error ' + status;
+  const out = [404, 429].includes(status) ? status : status >= 500 ? 502 : 400;
+  return json({ error: text }, out);
+}
+
+// One page of one folder per request (the admin page loops, so we stay under the subrequest limit)
+async function driveList(env, url) {
+  if (!env.GOOGLE_API_KEY) return json({ error: 'GOOGLE_API_KEY is not set on the Worker yet' }, 500);
+  const folder = url.searchParams.get('folder');
+  if (!isDriveId(folder)) return json({ error: 'That does not look like a Drive folder link' }, 400);
+
+  const params = new URLSearchParams({
+    q: `'${folder}' in parents and trashed = false`,
+    fields: 'nextPageToken,files(id,name,mimeType,size)',
+    pageSize: '1000',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true',
+    key: env.GOOGLE_API_KEY,
+  });
+  const token = url.searchParams.get('pageToken');
+  if (token) params.set('pageToken', token);
+
+  const res = await fetch(`${DRIVE}?${params}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return driveFail(res.status, data);
+
+  const files = [];
+  const folders = [];
+  for (const f of data.files || []) {
+    if (f.mimeType === 'application/vnd.google-apps.folder') folders.push(f.id);
+    else files.push({ id: f.id, name: f.name, type: f.mimeType, size: Number(f.size || 0) });
+  }
+  return json({ files, folders, next: data.nextPageToken || null });
+}
+
+// Streams one file from Drive to the admin page
+async function driveFile(env, url) {
+  if (!env.GOOGLE_API_KEY) return json({ error: 'GOOGLE_API_KEY is not set on the Worker yet' }, 500);
+  const id = url.searchParams.get('id');
+  if (!isDriveId(id)) return json({ error: 'Bad file id' }, 400);
+
+  const res = await fetch(`${DRIVE}/${id}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(env.GOOGLE_API_KEY)}`);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    return driveFail(res.status, data);
+  }
+  const headers = new Headers();
+  headers.set('Content-Type', res.headers.get('Content-Type') || 'application/octet-stream');
+  const len = res.headers.get('Content-Length');
+  if (len && !res.headers.get('Content-Encoding')) headers.set('Content-Length', len);
+  headers.set('Cache-Control', 'no-store');
+  return new Response(res.body, { headers });
+}
+
 // ---------- gallery page with link preview tags ----------
 
 const escAttr = (s) =>
@@ -474,6 +542,8 @@ async function api(request, env, url, path, method) {
   if ((m = path.match(/^\/api\/admin\/galleries\/(\d+)\/photos$/)) && method === 'POST') {
     return addPhoto(request, env, Number(m[1]), url);
   }
+  if (path === '/api/admin/drive/list' && method === 'GET') return driveList(env, url);
+  if (path === '/api/admin/drive/file' && method === 'GET') return driveFile(env, url);
   if (path === '/api/admin/photos/delete' && method === 'POST') return deletePhotos(request, env);
   if ((m = path.match(/^\/api\/admin\/photos\/(\d+)$/)) && method === 'DELETE') {
     return deletePhoto(env, Number(m[1]));
