@@ -93,12 +93,21 @@
   .lb-top { display: flex; align-items: center; justify-content: space-between; padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px; }
   .lb-count { font-size: 14px; opacity: .8; }
   .iconbtn { width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255,255,255,.12); color: #fff; display: grid; place-items: center; cursor: pointer; }
-  .lb-stage { position: relative; min-height: 0; display: grid; place-items: center; overflow: hidden; touch-action: pan-y pinch-zoom; }
-  .lb-stage img, .lb-stage video { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  .lb-stage { position: relative; min-height: 0; overflow: hidden; }
+  .lb-stage.zoomable { touch-action: none; cursor: zoom-in; }
+  .lb-stage.zoomable.zoomed { cursor: grab; }
+  .lb-stage.zoomable.zoomed:active { cursor: grabbing; }
+  #lbMedia { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .lb-stage img { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; transform-origin: 50% 50%; will-change: transform; }
+  .lb-stage video { max-width: 100%; max-height: 100%; display: block; }
   .lb-stage img.blur { filter: blur(8px); }
   .lb-stage img { transition: filter .3s; }
-  .lb-stage.in-next > * { animation: inNext .22s ease-out; }
-  .lb-stage.in-prev > * { animation: inPrev .22s ease-out; }
+  .lb-stage.in-next #lbMedia > * { animation: inNext .22s ease-out; }
+  .lb-stage.in-prev #lbMedia > * { animation: inPrev .22s ease-out; }
+  .lb-tools { display: flex; gap: 8px; align-items: center; }
+  .lb-zoom { display: none; }
+  @media (hover: hover) { .lb-zoom { display: grid; } }
+  .lb.is-video .lb-arrow { display: grid; }
   @keyframes inNext { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
   @keyframes inPrev { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
   .lb-arrow { position: absolute; top: 50%; margin-top: -22px; z-index: 2; display: none; }
@@ -109,7 +118,7 @@
   .pill.on svg { fill: #ff8fa3; stroke: #ff8fa3; }
 
   @media (prefers-reduced-motion: reduce) {
-    .lb-stage.in-next > *, .lb-stage.in-prev > * { animation: none; }
+    .lb-stage.in-next #lbMedia > *, .lb-stage.in-prev #lbMedia > * { animation: none; }
     .lb-stage img { transition: none; }
   }
 </style>
@@ -181,9 +190,17 @@
 <div id="lb" class="lb hidden" role="dialog" aria-modal="true" aria-label="Photo viewer">
   <div class="lb-top">
     <span id="lbCount" class="lb-count"></span>
-    <button id="lbClose" class="iconbtn" aria-label="Close">
-      <svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
-    </button>
+    <div class="lb-tools">
+      <button id="lbZoomOut" class="iconbtn lb-zoom" aria-label="Zoom out">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+      </button>
+      <button id="lbZoomIn" class="iconbtn lb-zoom" aria-label="Zoom in">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button id="lbClose" class="iconbtn" aria-label="Close">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
   </div>
   <div id="lbStage" class="lb-stage">
     <button id="lbPrev" class="iconbtn lb-arrow prev" aria-label="Previous">
@@ -192,7 +209,7 @@
     <button id="lbNext" class="iconbtn lb-arrow next" aria-label="Next">
       <svg class="ic" viewBox="0 0 24 24"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg>
     </button>
-    <div id="lbMedia" style="display:contents"></div>
+    <div id="lbMedia"></div>
   </div>
   <div class="lb-bar">
     <button id="lbFav" class="pill" aria-pressed="false">
@@ -222,6 +239,7 @@
   let tab = 'photos';
   let lbList = [];
   let lbIndex = 0;
+  const Z = { s: 1, x: 0, y: 0 };
 
   function loadFavs() {
     try { favs = new Set(JSON.parse(localStorage.getItem(FAV_KEY) || '[]')); } catch { favs = new Set(); }
@@ -336,7 +354,9 @@
     const p = lbList[lbIndex];
     stopMedia();
     const stage = $('#lbStage');
-    stage.className = 'lb-stage' + (dir > 0 ? ' in-next' : dir < 0 ? ' in-prev' : '');
+    stage.className = 'lb-stage' + (p.type === 'image' ? ' zoomable' : '') + (dir > 0 ? ' in-next' : dir < 0 ? ' in-prev' : '');
+    $('#lb').classList.toggle('is-video', p.type === 'video');
+    Z.s = 1; Z.x = 0; Z.y = 0;
     const media = $('#lbMedia');
     media.innerHTML = '';
 
@@ -351,6 +371,7 @@
     } else {
       const img = document.createElement('img');
       img.alt = '';
+      img.draggable = false;
       img.src = p.thumb || p.src;
       if (p.thumb) {
         img.className = 'blur';
@@ -415,23 +436,141 @@
     if (e.key === 'Escape') closeLb();
     if (e.key === 'ArrowLeft') step(-1);
     if (e.key === 'ArrowRight') step(1);
+    if (e.key === '+' || e.key === '=') { const [x, y] = zMid(); zAt(Z.s * 1.6, x, y); }
+    if (e.key === '-') { const [x, y] = zMid(); zAt(Z.s / 1.6, x, y); }
+    if (e.key === '0') zReset();
   });
 
-  // swipe
-  let sx = 0, sy = 0, tracking = false;
+  // ---------- zoom, drag and swipe ----------
+  // Z.s is the zoom, Z.x and Z.y are how far the photo is moved from the middle
   const stage = $('#lbStage');
-  stage.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 1) { tracking = false; return; }
-    tracking = true; sx = e.touches[0].clientX; sy = e.touches[0].clientY;
-  }, { passive: true });
-  stage.addEventListener('touchend', (e) => {
-    if (!tracking) return;
-    tracking = false;
-    if (window.visualViewport && window.visualViewport.scale > 1.05) return; // zoomed in
-    const t = e.changedTouches[0];
-    const dx = t.clientX - sx, dy = t.clientY - sy;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
-  }, { passive: true });
+  const MAXZ = 5;
+  const zEl = () => $('#lbMedia').querySelector('img');
+  const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  function zApply() {
+    const el = zEl();
+    if (!el) return;
+    el.style.transform = Z.s === 1 && !Z.x && !Z.y ? '' : `translate(${Z.x}px, ${Z.y}px) scale(${Z.s})`;
+    stage.classList.toggle('zoomed', Z.s > 1.01);
+  }
+  // keep the photo from being dragged away from the screen
+  function zClamp() {
+    const el = zEl();
+    if (!el) return;
+    const st = stage.getBoundingClientRect();
+    const nw = el.naturalWidth || st.width, nh = el.naturalHeight || st.height;
+    const fit = Math.min(st.width / nw, st.height / nh);
+    const mx = Math.max(0, (nw * fit * Z.s - st.width) / 2);
+    const my = Math.max(0, (nh * fit * Z.s - st.height) / 2);
+    Z.x = clampN(Z.x, -mx, mx);
+    Z.y = clampN(Z.y, -my, my);
+  }
+  function zReset() { Z.s = 1; Z.x = 0; Z.y = 0; zApply(); }
+  // zoom to a new level while the point (px, py) on the screen stays where it is
+  function zAt(newS, px, py) {
+    if (!zEl()) return;
+    const st = stage.getBoundingClientRect();
+    const cx = st.left + st.width / 2, cy = st.top + st.height / 2;
+    const ns = clampN(newS, 1, MAXZ);
+    const ux = (px - cx - Z.x) / Z.s, uy = (py - cy - Z.y) / Z.s;
+    Z.x = px - cx - ns * ux;
+    Z.y = py - cy - ns * uy;
+    Z.s = ns;
+    if (Z.s < 1.01) { Z.s = 1; Z.x = 0; Z.y = 0; }
+    zClamp();
+    zApply();
+  }
+  const zMid = () => { const r = stage.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+
+  const pts = new Map();
+  let g = null;
+  let tapT = 0, tapX = 0, tapY = 0;
+
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.lb-arrow') || e.target.tagName === 'VIDEO') return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    try { stage.setPointerCapture(e.pointerId); } catch {}
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!g) g = { startX: e.clientX, startY: e.clientY, t: Date.now(), multi: false, s0: Z.s, x0: Z.x, y0: Z.y };
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      g.multi = true;
+      g.d0 = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      g.mx0 = (a.x + b.x) / 2; g.my0 = (a.y + b.y) / 2;
+      g.s0 = Z.s; g.x0 = Z.x; g.y0 = Z.y;
+    }
+  });
+
+  stage.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId) || !g) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size >= 2) {
+      // two fingers: pinch to zoom, and move together to drag
+      const [a, b] = [...pts.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const st = stage.getBoundingClientRect();
+      const cx = st.left + st.width / 2, cy = st.top + st.height / 2;
+      const ns = clampN(g.s0 * (d / g.d0), 1, MAXZ);
+      Z.x = mx - cx - ns * ((g.mx0 - cx - g.x0) / g.s0);
+      Z.y = my - cy - ns * ((g.my0 - cy - g.y0) / g.s0);
+      Z.s = ns;
+      zClamp();
+      zApply();
+    } else if (Z.s > 1.01) {
+      // one finger or mouse while zoomed in: drag the photo
+      Z.x = g.x0 + (e.clientX - g.startX);
+      Z.y = g.y0 + (e.clientY - g.startY);
+      zClamp();
+      zApply();
+    }
+  });
+
+  function endPointer(e) {
+    if (!pts.has(e.pointerId) || !g) return;
+    const wasMulti = g.multi;
+    pts.delete(e.pointerId);
+    if (pts.size === 1) {
+      // one finger left after a pinch: carry on dragging from here
+      const p = [...pts.values()][0];
+      g.startX = p.x; g.startY = p.y; g.x0 = Z.x; g.y0 = Z.y;
+      return;
+    }
+    if (pts.size > 0) return;
+
+    if (!wasMulti && e.type === 'pointerup') {
+      const dx = e.clientX - g.startX, dy = e.clientY - g.startY;
+      const dist = Math.hypot(dx, dy), dt = Date.now() - g.t;
+      if (Z.s <= 1.01 && e.pointerType !== 'mouse' && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        step(dx < 0 ? 1 : -1); // swipe to the next or previous photo
+      } else if (dist < 10 && dt < 350 && zEl()) {
+        const now = Date.now();
+        if (now - tapT < 320 && Math.hypot(e.clientX - tapX, e.clientY - tapY) < 30) {
+          // double tap or double click
+          if (Z.s > 1.01) zReset(); else zAt(2.5, e.clientX, e.clientY);
+          tapT = 0;
+        } else { tapT = now; tapX = e.clientX; tapY = e.clientY; }
+      }
+    } else if (Z.s < 1.05) {
+      zReset();
+    }
+    g = null;
+  }
+  stage.addEventListener('pointerup', endPointer);
+  stage.addEventListener('pointercancel', endPointer);
+
+  // mouse wheel or trackpad pinch on a laptop
+  stage.addEventListener('wheel', (e) => {
+    if (!zEl()) return;
+    e.preventDefault();
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    zAt(Z.s * Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0018)), e.clientX, e.clientY);
+  }, { passive: false });
+
+  $('#lbZoomIn').onclick = () => { const [x, y] = zMid(); zAt(Z.s * 1.6, x, y); };
+  $('#lbZoomOut').onclick = () => { const [x, y] = zMid(); zAt(Z.s / 1.6, x, y); };
+  window.addEventListener('resize', () => { zClamp(); zApply(); });
 
   $('#lbClose').onclick = closeLb;
   $('#lbPrev').onclick = () => step(-1);

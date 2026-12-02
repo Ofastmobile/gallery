@@ -820,6 +820,7 @@ $('#driveFind').onclick = async () => {
     const { files, folderCount } = await driveFindAll(id, (n, f) => {
       info.textContent = `Looking in the folder: ${n} files found in ${f} folder${f > 1 ? 's' : ''}`;
     });
+    files.forEach((f) => { f.name = f.name.replace(/^Copy of /, ''); });
     const media = files.filter((f) => kindOf({ name: f.name, type: f.type || '' }));
     const have = new Set(current.photos.map((p) => (p.name || '').toLowerCase()));
     const already = media.filter((f) => have.has(f.name.toLowerCase())).length;
@@ -835,6 +836,9 @@ $('#driveFind').onclick = async () => {
     });
 
     let msg = `Found ${media.length} photos and videos in ${folderCount} folder${folderCount > 1 ? 's' : ''}.`;
+    if (files.length === 0) {
+      msg = 'Found 0 files. If you can see files in this folder in Drive, then it is not shared as "Anyone with the link" and this tool cannot see it. A folder shared only with your own Google account is not visible here.';
+    }
     if (already) msg += ` ${already} already in this gallery, skipped.`;
     if (tooBig) msg += ` ${tooBig} video${tooBig > 1 ? 's' : ''} over 100 MB skipped.`;
     const other = files.length - media.length;
