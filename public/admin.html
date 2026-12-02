@@ -163,6 +163,11 @@
         <span class="muted">or tap to choose files. You can drop whole folders too.</span>
       </div>
       <input id="files" type="file" accept="image/*,video/*" multiple hidden>
+      <div class="row" style="margin-top:10px">
+        <button id="folderBtn" type="button">Choose a folder</button>
+        <span class="muted">Uploads every photo and video inside it, with no limit on how many.</span>
+      </div>
+      <input id="folder" type="file" webkitdirectory multiple hidden>
       <div id="summary" class="summary hidden"></div>
       <div id="progress" class="progress"></div>
     </div>
@@ -609,6 +614,12 @@ $('#files').onchange = (e) => {
   startUpload(list);
 };
 $('#drop').onclick = () => $('#files').click();
+$('#folderBtn').onclick = () => $('#folder').click();
+$('#folder').onchange = (e) => {
+  const list = [...e.target.files];
+  e.target.value = '';
+  startUpload(list);
+};
 $('#drop').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#files').click(); }
 });
