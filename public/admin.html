@@ -156,7 +156,7 @@
     <div class="card">
       <h2>Add photos and videos</h2>
       <p class="muted" style="margin-top:0">
-        Photos are resized to 2500 pixels on the long side before upload. Each video must be under 100 MB.
+        Photos are resized to 2500 pixels on the long side before upload. iPhone HEIC photos are converted to JPG for you. Each video must be under 100 MB.
       </p>
       <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose files or drop them here">
         <strong>Drop photos and videos here</strong>
@@ -426,10 +426,57 @@ function makeJpeg(source, w, h, maxSide, quality) {
     }, 'image/jpeg', quality));
 }
 
+// ---- file kinds (some computers give HEIC and MOV files an empty type) ----
+const EXT_KIND = {
+  jpg: 'image', jpeg: 'image', png: 'image', webp: 'image', gif: 'image', bmp: 'image', heic: 'image', heif: 'image',
+  mp4: 'video', mov: 'video', m4v: 'video', webm: 'video',
+};
+const VIDEO_MIME = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+const extOf = (f) => (f.name.split('.').pop() || '').toLowerCase();
+function kindOf(f) {
+  if (f.type.startsWith('image/')) return 'image';
+  if (f.type.startsWith('video/')) return 'video';
+  return EXT_KIND[extOf(f)] || null;
+}
+const isHeic = (f) => /heic|heif/.test(f.type) || ['heic', 'heif'].includes(extOf(f));
+
+// ---- HEIC (iPhone photos): converted in the browser when it cannot read them itself ----
+let heicLib = null;
+let heicChain = Promise.resolve(); // one conversion at a time, they use a lot of memory
+function loadHeicLib() {
+  if (heicLib) return heicLib;
+  heicLib = new Promise((resolve, reject) => {
+    if (window.heic2any) return resolve();
+    const sc = document.createElement('script');
+    sc.src = '/heic2any.min.js';
+    sc.onload = () => resolve();
+    sc.onerror = () => { heicLib = null; reject(new Error('Could not load the HEIC converter')); };
+    document.head.appendChild(sc);
+  });
+  return heicLib;
+}
+function heicToJpeg(file) {
+  const job = heicChain.then(async () => {
+    await loadHeicLib();
+    const out = await window.heic2any({ blob: file, toType: 'image/jpeg', quality: 0.9 });
+    return Array.isArray(out) ? out[0] : out;
+  });
+  heicChain = job.catch(() => {});
+  return job;
+}
+
+async function decodeBitmap(file) {
+  try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch {}
+  try { return await createImageBitmap(file); } catch {}
+  if (isHeic(file)) {
+    const jpg = await heicToJpeg(file);
+    return await createImageBitmap(jpg);
+  }
+  throw new Error('Cannot read this format');
+}
+
 async function processImage(file) {
-  let bitmap;
-  try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
-  catch { bitmap = await createImageBitmap(file); }
+  const bitmap = await decodeBitmap(file);
   try {
     const main = await makeJpeg(bitmap, bitmap.width, bitmap.height, 2500, 0.85);
     const thumb = await makeJpeg(bitmap, bitmap.width, bitmap.height, 600, 0.8);
@@ -506,8 +553,9 @@ async function uploadOne(file, order, row) {
   const galleryId = current.gallery.id;
   const bar = row.querySelector('.pbar > i');
   const state = row.querySelector('.pstate');
-  const isVideo = file.type.startsWith('video/');
-  const isImage = file.type.startsWith('image/');
+  const kind = kindOf(file);
+  const isVideo = kind === 'video';
+  const isImage = kind === 'image';
   if (!isVideo && !isImage) throw new Error('Not a photo or video');
 
   let body, contentType, w = 0, h = 0, thumbBlob = null;
@@ -516,12 +564,12 @@ async function uploadOne(file, order, row) {
     if (file.size > MAX_VIDEO) throw new Error('Over 100 MB, compress it first');
     state.textContent = 'Reading video';
     const info = await videoInfo(file);
-    body = file; contentType = file.type || 'video/mp4'; w = info.w; h = info.h; thumbBlob = info.thumb;
+    body = file; contentType = file.type || VIDEO_MIME[extOf(file)] || 'video/mp4'; w = info.w; h = info.h; thumbBlob = info.thumb;
   } else {
-    state.textContent = 'Resizing';
+    state.textContent = isHeic(file) ? 'Converting HEIC' : 'Resizing';
     let out;
     try { out = await processImage(file); }
-    catch { throw new Error('Cannot read this format, export it as JPG'); }
+    catch (err) { throw new Error(isHeic(file) ? 'Could not convert this HEIC photo' : 'Cannot read this format, export it as JPG'); }
     body = out.main.blob; contentType = 'image/jpeg'; w = out.main.w; h = out.main.h; thumbBlob = out.thumb.blob;
   }
 
@@ -547,10 +595,11 @@ async function startUpload(list) {
   const sum = $('#summary');
   if (uploading) { box.insertAdjacentHTML('afterbegin', '<div class="muted">Wait for the current upload to finish.</div>'); return; }
   const files = [...list]
-    .filter((f) => f.type.startsWith('image/') || f.type.startsWith('video/'))
+    .filter((f) => kindOf(f))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   if (!files.length) { box.innerHTML = '<div class="muted">No photos or videos found in what you dropped.</div>'; return; }
 
+  const skipped = list.length - files.length;
   uploading = true;
   const release = await keepAwake();
   const failedList = [];
@@ -562,7 +611,7 @@ async function startUpload(list) {
     const pct = Math.round(((done + failed) / total) * 100);
     sum.classList.remove('hidden');
     sum.innerHTML =
-      `<span>${finished ? 'Finished' : 'Uploading'}: ${done} of ${total} done${failed ? ', ' + failed + ' failed' : ''}</span>` +
+      `<span>${finished ? 'Finished' : 'Uploading'}: ${done} of ${total} done${failed ? ', ' + failed + ' failed' : ''}${skipped ? ', ' + skipped + ' skipped (not photos or videos)' : ''}</span>` +
       (finished && failed ? '<button id="retryBtn" class="primary">Retry failed</button>' : '') +
       `<div class="sumbar"><i style="width:${pct}%"></i></div>`;
     const rb = sum.querySelector('#retryBtn');
