@@ -68,8 +68,18 @@
   .photo { position: relative; background: #e9e7e1; border-radius: 8px; overflow: hidden; }
   .photo img, .photo .noimg { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
   .photo .noimg { display: grid; place-items: center; color: var(--muted); font-size: 13px; }
-  .tag { position: absolute; top: 6px; left: 6px; background: rgba(0,0,0,.65); color: #fff; font-size: 12px; padding: 2px 7px; border-radius: 10px; }
+  .tag { position: absolute; top: 6px; left: 40px; background: rgba(0,0,0,.65); color: #fff; font-size: 12px; padding: 2px 7px; border-radius: 10px; }
   .tag.cover { background: var(--accent); left: auto; right: 6px; }
+  .photo { cursor: pointer; }
+  .photo.sel { outline: 3px solid var(--accent); outline-offset: -3px; }
+  .pick { position: absolute; top: 6px; left: 6px; width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.35); color: #fff; display: grid; place-items: center; cursor: pointer; }
+  .pick svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+  .photo.sel .pick { background: var(--accent); }
+  .photo.sel .pick svg { opacity: 1; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .summary { margin-top: 12px; font-size: 14px; display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
+  .sumbar { flex-basis: 100%; height: 6px; background: #e9e7e1; border-radius: 3px; overflow: hidden; }
+  .sumbar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
   .pactions { display: flex; gap: 4px; padding: 6px; background: #fff; }
   .pactions button { flex: 1; padding: 6px 4px; font-size: 12px; }
 </style>
@@ -153,12 +163,18 @@
         <span class="muted">or tap to choose files. You can drop whole folders too.</span>
       </div>
       <input id="files" type="file" accept="image/*,video/*" multiple hidden>
+      <div id="summary" class="summary hidden"></div>
       <div id="progress" class="progress"></div>
     </div>
 
     <div class="card">
       <div class="row" style="justify-content:space-between;margin-bottom:12px">
         <h2 style="margin:0">Photos and videos <span id="count" class="muted"></span></h2>
+      </div>
+      <div id="toolbar" class="toolbar hidden">
+        <button id="selAll">Select all</button>
+        <button id="selNone" class="hidden">Clear selection</button>
+        <button id="delSel" class="danger hidden">Delete selected</button>
       </div>
       <div id="photos" class="photos"></div>
       <p id="emptyMsg" class="muted hidden">Nothing here yet. Add files above.</p>
@@ -177,6 +193,7 @@
 const $ = (s) => document.querySelector(s);
 const MAX_VIDEO = 100 * 1024 * 1024;
 let current = null; // { gallery, photos }
+const selected = new Set();
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -262,6 +279,7 @@ $('#createBtn').onclick = async () => {
 // ---------- one gallery ----------
 
 async function openGallery(id) {
+  selected.clear();
   current = await api('/api/admin/galleries/' + id);
   renderGallery();
   show('viewDetail');
@@ -283,9 +301,15 @@ function renderGallery() {
   $('#dMsg').value = g.message || '';
   $('#count').textContent = photos.length ? '(' + photos.length + ')' : '';
   $('#emptyMsg').classList.toggle('hidden', photos.length > 0);
+  // forget selected files that no longer exist
+  const present = new Set(photos.map((p) => p.id));
+  for (const id of [...selected]) if (!present.has(id)) selected.delete(id);
+
+  const CHECK = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   $('#photos').innerHTML = photos.map((p) => `
-    <div class="photo">
+    <div class="photo${selected.has(p.id) ? ' sel' : ''}" data-id="${p.id}">
       ${p.thumb ? `<img src="${esc(p.thumb)}" loading="lazy" alt="">` : '<div class="noimg">Video</div>'}
+      <button class="pick" aria-label="Select this file">${CHECK}</button>
       ${p.type === 'video' ? '<span class="tag">Video</span>' : ''}
       ${g.cover_photo_id === p.id ? '<span class="tag cover">Cover</span>' : ''}
       <div class="pactions">
@@ -302,7 +326,57 @@ function renderGallery() {
     await api('/api/admin/photos/' + b.dataset.del, { method: 'DELETE' });
     reloadGallery();
   }));
+  updateSelectionUI();
 }
+
+// Tap a photo (or its circle) to select it. Works for many files at once.
+$('#photos').addEventListener('click', (e) => {
+  const el = e.target.closest('.photo');
+  if (!el || e.target.closest('.pactions')) return;
+  const id = Number(el.dataset.id);
+  if (selected.has(id)) selected.delete(id); else selected.add(id);
+  el.classList.toggle('sel', selected.has(id));
+  updateSelectionUI();
+});
+
+function updateSelectionUI() {
+  const total = current ? current.photos.length : 0;
+  $('#toolbar').classList.toggle('hidden', total === 0);
+  $('#selAll').textContent = selected.size === total && total > 0 ? 'All selected' : 'Select all (' + total + ')';
+  $('#selAll').disabled = selected.size === total && total > 0;
+  $('#selNone').classList.toggle('hidden', selected.size === 0);
+  $('#delSel').classList.toggle('hidden', selected.size === 0);
+  $('#delSel').textContent = 'Delete selected (' + selected.size + ')';
+}
+
+$('#selAll').onclick = () => {
+  current.photos.forEach((p) => selected.add(p.id));
+  document.querySelectorAll('#photos .photo').forEach((el) => el.classList.add('sel'));
+  updateSelectionUI();
+};
+$('#selNone').onclick = () => {
+  selected.clear();
+  document.querySelectorAll('#photos .photo').forEach((el) => el.classList.remove('sel'));
+  updateSelectionUI();
+};
+$('#delSel').onclick = async () => {
+  const ids = [...selected];
+  if (!ids.length) return;
+  if (!confirm('Delete ' + ids.length + ' selected file' + (ids.length > 1 ? 's' : '') + '? You cannot undo it.')) return;
+  const btn = $('#delSel');
+  btn.disabled = true;
+  btn.textContent = 'Deleting';
+  try {
+    for (let i = 0; i < ids.length; i += 200) {
+      await api('/api/admin/photos/delete', jsonOpts('POST', { ids: ids.slice(i, i + 200) }));
+      ids.slice(i, i + 200).forEach((id) => selected.delete(id));
+    }
+  } catch (e) {
+    alert(e.message);
+  }
+  btn.disabled = false;
+  await reloadGallery();
+};
 
 $('#backBtn').onclick = loadList;
 $('#copyBtn').onclick = async () => {
@@ -340,17 +414,24 @@ function makeJpeg(source, w, h, maxSide, quality) {
   ctx.fillRect(0, 0, cw, ch);
   ctx.drawImage(source, 0, 0, cw, ch);
   return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve({ blob: b, w: cw, h: ch }) : reject(new Error('Could not encode image'))), 'image/jpeg', quality));
+    canvas.toBlob((b) => {
+      canvas.width = 0; canvas.height = 0; // give the memory back (important on phones)
+      if (b) resolve({ blob: b, w: cw, h: ch });
+      else reject(new Error('Could not encode image'));
+    }, 'image/jpeg', quality));
 }
 
 async function processImage(file) {
   let bitmap;
   try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
   catch { bitmap = await createImageBitmap(file); }
-  const main = await makeJpeg(bitmap, bitmap.width, bitmap.height, 2500, 0.85);
-  const thumb = await makeJpeg(bitmap, bitmap.width, bitmap.height, 600, 0.8);
-  bitmap.close && bitmap.close();
-  return { main, thumb };
+  try {
+    const main = await makeJpeg(bitmap, bitmap.width, bitmap.height, 2500, 0.85);
+    const thumb = await makeJpeg(bitmap, bitmap.width, bitmap.height, 600, 0.8);
+    return { main, thumb };
+  } finally {
+    if (bitmap.close) bitmap.close();
+  }
 }
 
 function videoInfo(file) {
@@ -382,11 +463,38 @@ function send(method, url, body, contentType, onProgress) {
       let d = {};
       try { d = JSON.parse(x.responseText); } catch {}
       if (x.status >= 200 && x.status < 300) resolve(d);
-      else reject(new Error(d.error || 'Upload failed (' + x.status + ')'));
+      else {
+        const err = new Error(d.error || 'Upload failed (' + x.status + ')');
+        err.retry = x.status >= 500 || x.status === 429 || x.status === 408;
+        reject(err);
+      }
     };
-    x.onerror = () => reject(new Error('Network error'));
+    x.onerror = () => { const err = new Error('Network error'); err.retry = true; reject(err); };
     x.send(body);
   });
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Tries again on network problems or server busy errors
+async function sendRetry(tries, ...args) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await send(...args); }
+    catch (err) {
+      if (!err.retry || attempt >= tries) throw err;
+      await sleep(1200 * attempt);
+    }
+  }
+}
+
+async function keepAwake() {
+  try {
+    if ('wakeLock' in navigator) {
+      const lock = await navigator.wakeLock.request('screen');
+      return () => lock.release().catch(() => {});
+    }
+  } catch {}
+  return () => {};
 }
 
 async function uploadOne(file, order, row) {
@@ -414,10 +522,10 @@ async function uploadOne(file, order, row) {
 
   state.textContent = 'Uploading';
   const qs = new URLSearchParams({ type: isVideo ? 'video' : 'image', name: file.name, w, h, o: order });
-  const r = await send('POST', `/api/admin/galleries/${galleryId}/photos?${qs}`, body, contentType,
+  const r = await sendRetry(3, 'POST', `/api/admin/galleries/${galleryId}/photos?${qs}`, body, contentType,
     (p) => (bar.style.width = Math.round(p * 100) + '%'));
   if (thumbBlob) {
-    try { await send('PUT', `/api/admin/photos/${r.id}/thumb`, thumbBlob, 'image/jpeg'); } catch {}
+    try { await sendRetry(2, 'PUT', `/api/admin/photos/${r.id}/thumb`, thumbBlob, 'image/jpeg'); } catch {}
   }
   bar.style.width = '100%';
   state.textContent = 'Done';
@@ -425,8 +533,13 @@ async function uploadOne(file, order, row) {
 
 let uploading = false;
 
+window.addEventListener('beforeunload', (e) => {
+  if (uploading) { e.preventDefault(); e.returnValue = ''; }
+});
+
 async function startUpload(list) {
   const box = $('#progress');
+  const sum = $('#summary');
   if (uploading) { box.insertAdjacentHTML('afterbegin', '<div class="muted">Wait for the current upload to finish.</div>'); return; }
   const files = [...list]
     .filter((f) => f.type.startsWith('image/') || f.type.startsWith('video/'))
@@ -434,33 +547,57 @@ async function startUpload(list) {
   if (!files.length) { box.innerHTML = '<div class="muted">No photos or videos found in what you dropped.</div>'; return; }
 
   uploading = true;
+  const release = await keepAwake();
+  const failedList = [];
+  const total = files.length;
+  let done = 0, next = 0;
+
+  function paint(finished) {
+    const failed = failedList.length;
+    const pct = Math.round(((done + failed) / total) * 100);
+    sum.classList.remove('hidden');
+    sum.innerHTML =
+      `<span>${finished ? 'Finished' : 'Uploading'}: ${done} of ${total} done${failed ? ', ' + failed + ' failed' : ''}</span>` +
+      (finished && failed ? '<button id="retryBtn" class="primary">Retry failed</button>' : '') +
+      `<div class="sumbar"><i style="width:${pct}%"></i></div>`;
+    const rb = sum.querySelector('#retryBtn');
+    if (rb) rb.onclick = () => startUpload(failedList);
+  }
+
   try {
     const base = current.photos.reduce((m, p) => Math.max(m, p.order || 0), 0) + 1;
     box.innerHTML = '';
-    const rows = files.map((f) => {
-      const row = document.createElement('div');
-      row.className = 'pitem';
-      row.innerHTML = `<span>${esc(f.name)}</span><span class="pstate muted">Waiting</span><div class="pbar"><i></i></div>`;
-      box.appendChild(row);
-      return row;
-    });
+    paint(false);
 
-    let next = 0, failed = 0;
     async function worker() {
       while (next < files.length) {
         const i = next++;
-        try { await uploadOne(files[i], base + i, rows[i]); }
-        catch (err) {
-          failed++;
-          rows[i].classList.add('fail');
-          rows[i].querySelector('.pstate').textContent = err.message;
+        const f = files[i];
+        const row = document.createElement('div');
+        row.className = 'pitem';
+        row.innerHTML = `<span>${esc(f.name)}</span><span class="pstate muted">Waiting</span><div class="pbar"><i></i></div>`;
+        box.appendChild(row);
+        try {
+          await uploadOne(f, base + i, row);
+          done++;
+          row.remove(); // keep the list short, only active and failed files stay
+        } catch (err) {
+          failedList.push(f);
+          row.classList.add('fail');
+          row.querySelector('.pstate').textContent = err.message;
         }
+        paint(false);
+        await sleep(30); // lets the browser clean up memory between files
       }
     }
-    await Promise.all([worker(), worker(), worker()]);
-    await reloadGallery();
-    if (!failed) setTimeout(() => (box.innerHTML = ''), 2500);
+    // Two at a time is gentler on phones than three
+    await Promise.all(Array.from({ length: Math.min(2, files.length) }, worker));
+
+    try { await reloadGallery(); } catch {}
+    paint(true);
+    if (!failedList.length) setTimeout(() => { if (!uploading) sum.classList.add('hidden'); }, 8000);
   } finally {
+    release();
     uploading = false;
   }
 }

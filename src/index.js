@@ -357,6 +357,35 @@ async function deletePhoto(env, photoId) {
   return json({ ok: true });
 }
 
+// Delete many files in one request (the admin page sends up to 200 at a time)
+async function deletePhotos(request, env) {
+  const b = await request.json().catch(() => ({}));
+  const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 300);
+  if (!ids.length) return json({ error: 'No files selected' }, 400);
+
+  const keys = [];
+  const statements = [];
+  // D1 allows about 100 values per query, so work in chunks of 90
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90);
+    const marks = chunk.map(() => '?').join(',');
+    const { results } = await env.DB.prepare(
+      `SELECT file_key, thumb_key FROM photos WHERE id IN (${marks})`
+    )
+      .bind(...chunk)
+      .all();
+    for (const r of results) keys.push(r.file_key, r.thumb_key);
+    statements.push(
+      env.DB.prepare(`UPDATE galleries SET cover_photo_id = NULL WHERE cover_photo_id IN (${marks})`).bind(...chunk)
+    );
+    statements.push(env.DB.prepare(`DELETE FROM photos WHERE id IN (${marks})`).bind(...chunk));
+  }
+  const clean = keys.filter(Boolean);
+  if (clean.length) await env.MEDIA.delete(clean);
+  await env.DB.batch(statements);
+  return json({ ok: true, deleted: ids.length });
+}
+
 // ---------- gallery page with link preview tags ----------
 
 const escAttr = (s) =>
@@ -445,6 +474,7 @@ async function api(request, env, url, path, method) {
   if ((m = path.match(/^\/api\/admin\/galleries\/(\d+)\/photos$/)) && method === 'POST') {
     return addPhoto(request, env, Number(m[1]), url);
   }
+  if (path === '/api/admin/photos/delete' && method === 'POST') return deletePhotos(request, env);
   if ((m = path.match(/^\/api\/admin\/photos\/(\d+)$/)) && method === 'DELETE') {
     return deletePhoto(env, Number(m[1]));
   }
